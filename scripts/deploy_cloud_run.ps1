@@ -15,7 +15,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 $TokenFile = Join-Path $Root "credentials\token.json"
 
 & $gcloud config set project $Project
-& $gcloud services enable run.googleapis.com aiplatform.googleapis.com firestore.googleapis.com storage.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com gmail.googleapis.com --project $Project
+& $gcloud services enable run.googleapis.com aiplatform.googleapis.com firestore.googleapis.com storage.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com gmail.googleapis.com cloudscheduler.googleapis.com --project $Project
 
 $ProjectNumber = (& $gcloud projects describe $Project --format="value(projectNumber)").Trim()
 $RunSa = "$ProjectNumber-compute@developer.gserviceaccount.com"
@@ -98,6 +98,7 @@ $EnvVars = @(
   "HUB_READ_ONLY=$ReadOnly",
   "HUB_REQUIRE_AUTH=true",
   "HUB_OWNER_EMAIL=vilson.dj97@gmail.com",
+  "HUB_CRON_SA=$RunSa",
   "PYTHONPATH=src"
 ) -join ","
 
@@ -118,5 +119,27 @@ $EnvVars = @(
   --project $Project
 
 $url = (& $gcloud run services describe $Service --region $Region --project $Project --format="value(status.url)").Trim()
+# Agenda reminders: Cloud Scheduler calls the tick endpoint every minute with
+# an OIDC token for the run service account (free tier covers 3 jobs).
+$TickUrl = "$url/internal/reminders/tick"
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $gcloud scheduler jobs describe hub-reminders --location $Region --project $Project 2>$null | Out-Null
+$jobExists = ($LASTEXITCODE -eq 0)
+$jobVerb = if ($jobExists) { "update" } else { "create" }
+& $gcloud scheduler jobs $jobVerb http hub-reminders `
+  --location $Region `
+  --schedule "* * * * *" `
+  --time-zone "America/Sao_Paulo" `
+  --uri $TickUrl `
+  --http-method POST `
+  --oidc-service-account-email $RunSa `
+  --oidc-token-audience $TickUrl `
+  --attempt-deadline 60s `
+  --project $Project `
+  --quiet 2>&1 | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host "Reminder scheduler: hub-reminders ($jobVerb)" } else { Write-Warning "Could not $jobVerb the hub-reminders scheduler job" }
+$ErrorActionPreference = $prevPref
+
 Write-Host "Cloud Run URL: $url"
 Write-Host "Webhook path: $url/telegram/webhook"

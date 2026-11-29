@@ -32,7 +32,10 @@ def auth_ready() -> bool:
 
 
 def is_public_path(path: str) -> bool:
-    if path in {"/health", "/login", "/auth/login", "/auth/logout", "/telegram/webhook"}:
+    if path in {
+        "/health", "/login", "/auth/login", "/auth/logout", "/telegram/webhook",
+        "/sw.js", "/manifest.webmanifest", "/internal/reminders/tick",
+    }:
         return True
     return path.startswith("/static/")
 

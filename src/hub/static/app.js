@@ -1,5 +1,11 @@
 const ALL = "Tudo";
 const LINKS = "Links";
+// Folders with their own editor (title, text, status; reminders; lists).
+const NOTE_FOLDERS = {
+  Ideias: { stages: ["rascunho", "em_andamento", "parado", "concluido"] },
+  Agenda: { stages: ["rascunho", "programado", "concluido", "cancelado"] },
+  Compras: { stages: ["aberta", "em_andamento", "concluida"] },
+};
 
 function readPref(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -23,6 +29,7 @@ const state = {
   reportFilter: { month: "", income: "", expense: "", balance: "", payable: "", forecast: "", projected: "" },
   goals: null,
   goalEdit: null,
+  noteEdit: null,
   financeMonth: "",
   payableEdit: null,
   payableDraft: null,
@@ -47,6 +54,46 @@ const I18N = {
     readOnlyBanner: "Public demo · read-only (view only)",
     logout: "Log out",
     newFolder: "+ Folder",
+    notes: {
+      add: { Ideias: "+ New idea", Agenda: "+ New item", Compras: "+ New list" },
+      heading: { Ideias: "Idea", Agenda: "Agenda item", Compras: "Shopping list" },
+      stages: {
+        rascunho: "Draft", em_andamento: "In progress", parado: "On hold", concluido: "Done",
+        programado: "Scheduled", cancelado: "Cancelled", aberta: "Open", concluida: "Done",
+      },
+      title: "Title",
+      titleHint: { Ideias: "Name your idea", Agenda: "e.g. Appointment", Compras: "e.g. Groceries" },
+      body: { Ideias: "Idea", Agenda: "Description", Compras: "Notes" },
+      bodyHint: { Ideias: "Write or dictate the idea…", Agenda: "e.g. Book the pet's vaccine", Compras: "" },
+      subfolder: "Subfolder",
+      noSub: "No subfolder",
+      status: "Status",
+      remind: "Turn on reminder",
+      remindAt: "Date and time",
+      items: "Items",
+      addItem: "Add",
+      itemHint: "e.g. rice, beans, milk",
+      emptyList: "No items yet.",
+      left: (n, total) => `${n} of ${total} left`,
+      save: "Save",
+      cancel: "Cancel",
+      del: "Delete",
+      confirmDelete: "Delete this for good?",
+      titleRequired: "Give it a title.",
+      whenRequired: "Pick the reminder date and time.",
+      whenPast: "That time has already passed.",
+      mic: "Dictate",
+      listening: "Listening…",
+      noVoice: "Voice typing isn't available in this browser. Use the keyboard's mic.",
+      pushOn: "Notifications are on for this device.",
+      pushAsk: "Allow notifications to get the reminder.",
+      pushDenied: "Notifications are blocked for this site. Allow them in the browser settings.",
+      pushIos: "On iPhone, add Hub to the Home Screen (Share → Add to Home Screen) and open it from there to get reminders.",
+      pushNone: "This browser can't receive notifications.",
+      pushTest: "Send test",
+      pushSent: "Test sent.",
+      sentAt: "Reminder sent",
+    },
     newSubfolder: "+ Subfolder",
     folderPrompt: "New folder name",
     subfolderPrompt: "New subfolder name",
@@ -250,6 +297,46 @@ const I18N = {
     readOnlyBanner: "Demo pública · somente leitura",
     logout: "Sair",
     newFolder: "+ Pasta",
+    notes: {
+      add: { Ideias: "+ Nova ideia", Agenda: "+ Novo item", Compras: "+ Nova lista" },
+      heading: { Ideias: "Ideia", Agenda: "Item da agenda", Compras: "Lista de compras" },
+      stages: {
+        rascunho: "Rascunho", em_andamento: "Em andamento", parado: "Parado", concluido: "Concluído",
+        programado: "Programado", cancelado: "Cancelado", aberta: "Aberta", concluida: "Concluída",
+      },
+      title: "Título",
+      titleHint: { Ideias: "Dê um nome à ideia", Agenda: "Ex.: Agendamento", Compras: "Ex.: Mercado" },
+      body: { Ideias: "Ideia", Agenda: "Descrição", Compras: "Observações" },
+      bodyHint: { Ideias: "Escreva ou fale sobre a ideia…", Agenda: "Ex.: Agendar vacina do pet", Compras: "" },
+      subfolder: "Subpasta",
+      noSub: "Sem subpasta",
+      status: "Status",
+      remind: "Ativar lembrete",
+      remindAt: "Data e hora",
+      items: "Itens",
+      addItem: "Adicionar",
+      itemHint: "Ex.: arroz, feijão, leite",
+      emptyList: "Nenhum item ainda.",
+      left: (n, total) => `faltam ${n} de ${total}`,
+      save: "Salvar",
+      cancel: "Cancelar",
+      del: "Excluir",
+      confirmDelete: "Excluir de vez?",
+      titleRequired: "Coloque um título.",
+      whenRequired: "Escolha a data e a hora do lembrete.",
+      whenPast: "Esse horário já passou.",
+      mic: "Falar",
+      listening: "Ouvindo…",
+      noVoice: "Ditado por voz não está disponível neste navegador. Use o microfone do teclado.",
+      pushOn: "Notificações ativadas neste aparelho.",
+      pushAsk: "Permita as notificações para receber o lembrete.",
+      pushDenied: "As notificações estão bloqueadas para este site. Libere nas configurações do navegador.",
+      pushIos: "No iPhone, adicione o Hub à Tela de Início (Compartilhar → Adicionar à Tela de Início) e abra por lá para receber lembretes.",
+      pushNone: "Este navegador não recebe notificações.",
+      pushTest: "Testar",
+      pushSent: "Teste enviado.",
+      sentAt: "Lembrete enviado",
+    },
     newSubfolder: "+ Subpasta",
     folderPrompt: "Nome da nova pasta",
     subfolderPrompt: "Nome da nova subpasta",
@@ -824,6 +911,10 @@ function renderGrid() {
     return `
       <article class="card kind-${item.kind}" data-id="${item.id}">
         <div class="kicker"><span>${escapeHtml(kindLabel(item.kind))} · ${escapeHtml(place)}</span><span>${(item.created_at || "").slice(5, 16)}</span></div>
+        ${isNoteFolder(item.folder) && (item.stage || item.remind_at) ? `<div class="note-badges">
+          ${item.stage ? `<span class="badge stage-${escapeHtml(item.stage)}">${escapeHtml(noteStageLabel(item.stage))}</span>` : ""}
+          ${item.remind_at ? `<span class="badge ${item.reminder_sent_at ? "sent" : ""}">⏰ ${escapeHtml(reminderLabel(item.remind_at))}</span>` : ""}
+        </div>` : ""}
         <h2>${escapeHtml(item.title || item.summary || item.id)}</h2>
         ${item.subtitle ? `<p class="subtitle">${escapeHtml(item.subtitle)}</p>` : ""}
         <p>${escapeHtml(snippet(item).slice(0, 160))}</p>
@@ -832,7 +923,11 @@ function renderGrid() {
       </article>`;
   }).join("");
   grid.querySelectorAll(".card").forEach((card) => {
-    card.onclick = () => openDrawer(card.dataset.id);
+    card.onclick = () => {
+      const item = state.items.find((row) => row.id === card.dataset.id);
+      if (item && usesNoteEditor(item) && !state.readOnly) openNote(item);
+      else openDrawer(card.dataset.id);
+    };
   });
 }
 
@@ -2376,6 +2471,408 @@ function bindGoals(items, editing, draft) {
   });
 }
 
+// --- Ideas / Agenda / Shopping editor -----------------------------------
+
+function isNoteFolder(folder) {
+  return Object.prototype.hasOwnProperty.call(NOTE_FOLDERS, folder);
+}
+
+function usesNoteEditor(item) {
+  return isNoteFolder(item.folder) && !(item.media_paths || []).length;
+}
+
+function noteStageLabel(stage) {
+  return dict().notes.stages[stage] || stage;
+}
+
+function reminderLabel(when) {
+  if (!when) return "";
+  const [day, time] = when.split("T");
+  const [y, m, d] = day.split("-");
+  return `${d}/${m}${y !== String(new Date().getFullYear()) ? "/" + y : ""} ${time}`;
+}
+
+function localNowValue() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function splitListText(text) {
+  return String(text || "")
+    .split(/[,;\n]+|\s+e\s+/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function openNote(item, folder) {
+  if (state.readOnly) return;
+  const target = item ? item.folder : folder;
+  const spec = NOTE_FOLDERS[target];
+  if (!spec) return;
+  const fallbackStage = item && item.status === "done"
+    ? spec.stages.find((s) => s.startsWith("conclu")) : spec.stages[0];
+  state.noteEdit = {
+    id: item ? item.id : null,
+    folder: target,
+    title: item ? (item.title || item.summary || "") : "",
+    body: item ? (item.body || "") : "",
+    subfolder: item ? (item.subfolder || "") : (state.subfolder || ""),
+    stage: item && spec.stages.includes(item.stage) ? item.stage : fallbackStage,
+    remind: !!(item && item.remind_at),
+    remind_at: item ? (item.remind_at || "") : "",
+    original_remind_at: item ? (item.remind_at || "") : "",
+    sent_at: item ? (item.reminder_sent_at || "") : "",
+    checklist: item ? (item.checklist || []).map((c) => ({ id: c.id, text: c.text, checked: !!c.checked })) : [],
+    error: "",
+    pushMsg: "",
+  };
+  renderNoteModal();
+}
+
+function closeNote() {
+  stopDictation();
+  state.noteEdit = null;
+  renderNoteModal();
+}
+
+function isNoteBusy() {
+  return !!state.noteEdit;
+}
+
+function renderNoteModal() {
+  const modal = document.getElementById("noteModal");
+  if (!modal) return;
+  const draft = state.noteEdit;
+  document.body.classList.toggle("note-open", !!draft);
+  if (!draft) {
+    modal.hidden = true;
+    modal.innerHTML = "";
+    return;
+  }
+  const n = dict().notes;
+  const folder = draft.folder;
+  const spec = NOTE_FOLDERS[folder];
+  const subs = [...new Set([...(state.subfolderSeeds[folder] || []), draft.subfolder].filter(Boolean))];
+  const subOpts = [`<option value="">${escapeHtml(n.noSub)}</option>`,
+    ...subs.map((name) => `<option value="${escapeHtml(name)}" ${name === draft.subfolder ? "selected" : ""}>${escapeHtml(subLabel(name))}</option>`)].join("");
+  const stageOpts = spec.stages.map((st) =>
+    `<option value="${st}" ${st === draft.stage ? "selected" : ""}>${escapeHtml(noteStageLabel(st))}</option>`).join("");
+  const mic = (target) => `<button type="button" class="mic-btn" data-mic="${target}" title="${escapeHtml(n.mic)}" aria-label="${escapeHtml(n.mic)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg></button>`;
+  const left = draft.checklist.filter((c) => !c.checked).length;
+  const list = folder === "Compras" ? `
+    <div class="note-field">
+      <span class="note-label">${escapeHtml(n.items)}${draft.checklist.length ? ` · ${escapeHtml(n.left(left, draft.checklist.length))}` : ""}</span>
+      <ul class="note-list">
+        ${draft.checklist.map((c, i) => `
+          <li class="${c.checked ? "checked" : ""}">
+            <input type="checkbox" data-check="${i}" ${c.checked ? "checked" : ""} aria-label="${escapeHtml(c.text)}"/>
+            <input type="text" class="note-item-text" data-item-text="${i}" value="${escapeHtml(c.text)}" maxlength="120"/>
+            <button type="button" class="icon-btn danger" data-remove-item="${i}" title="${escapeHtml(n.del)}" aria-label="${escapeHtml(n.del)}">×</button>
+          </li>`).join("") || `<li class="empty-row">${escapeHtml(n.emptyList)}</li>`}
+      </ul>
+      <div class="note-add-row">
+        <input type="text" id="noteNewItem" placeholder="${escapeHtml(n.itemHint)}" autocomplete="off" enterkeyhint="done"/>
+        ${mic("noteNewItem")}
+        <button type="button" id="noteAddItem">${escapeHtml(n.addItem)}</button>
+      </div>
+    </div>` : "";
+  const bodyField = folder === "Compras" ? "" : `
+    <label class="note-field">
+      <span class="note-label">${escapeHtml(n.body[folder])}</span>
+      <div class="with-mic">
+        <textarea id="noteBody" rows="${folder === "Ideias" ? 7 : 4}" maxlength="5000" placeholder="${escapeHtml(n.bodyHint[folder])}">${escapeHtml(draft.body)}</textarea>
+        ${mic("noteBody")}
+      </div>
+    </label>`;
+  const reminder = folder === "Agenda" ? `
+    <div class="note-field">
+      <label class="note-check"><input type="checkbox" id="noteRemind" ${draft.remind ? "checked" : ""}/> ${escapeHtml(n.remind)}</label>
+      <div id="noteRemindWrap" ${draft.remind ? "" : "hidden"}>
+        <label class="note-field"><span class="note-label">${escapeHtml(n.remindAt)}</span>
+          <input type="datetime-local" id="noteRemindAt" value="${escapeHtml(draft.remind_at)}"/></label>
+        ${draft.sent_at && draft.remind_at === draft.original_remind_at ? `<p class="note-hint">${escapeHtml(n.sentAt)} · ${escapeHtml(reminderLabel(draft.remind_at))}</p>` : ""}
+        <p class="note-hint" id="notePushMsg">${escapeHtml(draft.pushMsg)}</p>
+      </div>
+    </div>` : "";
+  modal.hidden = false;
+  modal.innerHTML = `
+    <form class="note-card" id="noteForm" autocomplete="off">
+      <header>
+        <h2>${escapeHtml(n.heading[folder])}</h2>
+        <button type="button" class="icon-btn" id="noteClose" aria-label="${escapeHtml(n.cancel)}">×</button>
+      </header>
+      <label class="note-field">
+        <span class="note-label">${escapeHtml(n.title)}</span>
+        <div class="with-mic">
+          <input type="text" id="noteTitle" maxlength="120" value="${escapeHtml(draft.title)}" placeholder="${escapeHtml(n.titleHint[folder])}"/>
+          ${mic("noteTitle")}
+        </div>
+      </label>
+      ${bodyField}
+      ${list}
+      ${reminder}
+      <div class="note-row">
+        <label class="note-field"><span class="note-label">${escapeHtml(n.status)}</span><select id="noteStage">${stageOpts}</select></label>
+        <label class="note-field"><span class="note-label">${escapeHtml(n.subfolder)}</span><select id="noteSub">${subOpts}</select></label>
+      </div>
+      <p class="note-error" id="noteError">${escapeHtml(draft.error)}</p>
+      <footer>
+        ${draft.id ? `<button type="button" class="ghost" id="noteDelete">${escapeHtml(n.del)}</button>` : ""}
+        <span class="spacer"></span>
+        <button type="button" id="noteCancel">${escapeHtml(n.cancel)}</button>
+        <button type="submit" class="primary">${escapeHtml(n.save)}</button>
+      </footer>
+    </form>`;
+  bindNoteModal();
+}
+
+function showPushStatus(msgEl, text) {
+  const n = dict().notes;
+  msgEl.textContent = text;
+  if (text !== n.pushOn) return;
+  const test = document.createElement("button");
+  test.type = "button";
+  test.className = "link-btn";
+  test.textContent = n.pushTest;
+  test.onclick = async () => {
+    try {
+      await api("/api/push/test", { method: "POST" });
+      msgEl.textContent = n.pushSent;
+    } catch (err) {
+      msgEl.textContent = err.message || String(err);
+    }
+  };
+  msgEl.append(" ", test);
+}
+
+function bindNoteModal() {
+  const draft = state.noteEdit;
+  const $ = (id) => document.getElementById(id);
+  const bindValue = (id, key) => {
+    const el = $(id);
+    if (el) el.addEventListener("input", () => { draft[key] = el.value; });
+  };
+  bindValue("noteTitle", "title");
+  bindValue("noteBody", "body");
+  bindValue("noteRemindAt", "remind_at");
+  $("noteStage").onchange = (ev) => { draft.stage = ev.target.value; };
+  $("noteSub").onchange = (ev) => { draft.subfolder = ev.target.value; };
+  $("noteClose").onclick = closeNote;
+  $("noteCancel").onclick = closeNote;
+  const del = $("noteDelete");
+  if (del) del.onclick = deleteNote;
+  $("noteForm").addEventListener("submit", (ev) => { ev.preventDefault(); saveNote(); });
+  $("noteForm").addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") closeNote();
+  });
+  const remind = $("noteRemind");
+  if (remind) {
+    remind.onchange = async () => {
+      draft.remind = remind.checked;
+      $("noteRemindWrap").hidden = !remind.checked;
+      if (!remind.checked) return;
+      if (draft.stage === "rascunho") {
+        draft.stage = "programado";
+        $("noteStage").value = "programado";
+      }
+      if (!draft.remind_at) $("noteRemindAt").focus();
+      draft.pushMsg = await enablePush();
+      const msg = $("notePushMsg");
+      if (msg) showPushStatus(msg, draft.pushMsg);
+    };
+  }
+  // Shopping list rows.
+  document.querySelectorAll("[data-check]").forEach((box) => {
+    box.onchange = () => {
+      draft.checklist[Number(box.dataset.check)].checked = box.checked;
+      renderNoteModal();
+    };
+  });
+  document.querySelectorAll("[data-item-text]").forEach((input) => {
+    input.addEventListener("input", () => { draft.checklist[Number(input.dataset.itemText)].text = input.value; });
+  });
+  document.querySelectorAll("[data-remove-item]").forEach((btn) => {
+    btn.onclick = () => {
+      draft.checklist.splice(Number(btn.dataset.removeItem), 1);
+      renderNoteModal();
+    };
+  });
+  const addInput = $("noteNewItem");
+  const addItems = (text) => {
+    const parts = splitListText(text);
+    if (!parts.length) return;
+    draft.checklist.push(...parts.map((part) => ({ id: null, text: part, checked: false })));
+    renderNoteModal();
+    const again = document.getElementById("noteNewItem");
+    if (again) again.focus();
+  };
+  if (addInput) {
+    $("noteAddItem").onclick = () => addItems(addInput.value);
+    addInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); addItems(addInput.value); }
+    });
+  }
+  // Voice typing.
+  document.querySelectorAll("[data-mic]").forEach((btn) => {
+    btn.onclick = () => {
+      const target = btn.dataset.mic;
+      if (target === "noteNewItem") {
+        startDictation(btn, (text) => addItems(text));
+        return;
+      }
+      const field = $(target);
+      startDictation(btn, (text) => {
+        field.value = field.value ? `${field.value.replace(/\s+$/, "")} ${text}` : text;
+        field.dispatchEvent(new Event("input"));
+      });
+    };
+  });
+  if (!draft.id && !draft.title) $("noteTitle").focus();
+}
+
+let activeDictation = null;
+
+function stopDictation() {
+  if (activeDictation) {
+    const rec = activeDictation;
+    activeDictation = null;
+    try { rec.stop(); } catch (err) { /* already stopped */ }
+  }
+  document.querySelectorAll(".mic-btn.listening").forEach((btn) => btn.classList.remove("listening"));
+}
+
+function startDictation(btn, onText) {
+  const n = dict().notes;
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const err = document.getElementById("noteError");
+  if (!Recognition) {
+    if (err) err.textContent = n.noVoice;
+    return;
+  }
+  const wasListening = btn.classList.contains("listening");
+  stopDictation();
+  if (wasListening) return;
+  const rec = new Recognition();
+  rec.lang = state.lang === "pt" ? "pt-BR" : "en-US";
+  rec.interimResults = false;
+  rec.continuous = false;
+  rec.onresult = (ev) => {
+    const text = [...ev.results].map((r) => r[0].transcript).join(" ").trim();
+    if (err) err.textContent = "";
+    if (text) onText(text);
+  };
+  rec.onerror = (ev) => {
+    if (err && ev.error !== "aborted" && ev.error !== "no-speech") err.textContent = `${n.noVoice} (${ev.error})`;
+  };
+  rec.onend = () => {
+    if (activeDictation === rec) stopDictation();
+    if (err && err.textContent === n.listening) err.textContent = "";
+  };
+  activeDictation = rec;
+  btn.classList.add("listening");
+  if (err) err.textContent = n.listening;
+  rec.start();
+}
+
+async function saveNote() {
+  const draft = state.noteEdit;
+  if (!draft) return;
+  const n = dict().notes;
+  const fail = (msg) => {
+    draft.error = msg;
+    const el = document.getElementById("noteError");
+    if (el) el.textContent = msg;
+  };
+  if (!draft.title.trim()) return fail(n.titleRequired);
+  const remindAt = draft.folder === "Agenda" && draft.remind ? draft.remind_at : "";
+  if (draft.folder === "Agenda" && draft.remind) {
+    if (!remindAt) return fail(n.whenRequired);
+    if (remindAt !== draft.original_remind_at && remindAt <= localNowValue()) return fail(n.whenPast);
+  }
+  const pending = document.getElementById("noteNewItem");
+  if (pending && pending.value.trim()) {
+    draft.checklist.push(...splitListText(pending.value).map((text) => ({ id: null, text, checked: false })));
+  }
+  const body = {
+    folder: draft.folder,
+    title: draft.title,
+    body: draft.body,
+    subfolder: draft.subfolder,
+    stage: draft.stage,
+    remind_at: remindAt || null,
+    checklist: draft.checklist,
+  };
+  try {
+    await api(draft.id ? `/api/notes/${draft.id}` : "/api/notes", {
+      method: draft.id ? "PUT" : "POST",
+      body: JSON.stringify(body),
+    });
+    stopDictation();
+    state.noteEdit = null;
+    renderNoteModal();
+    await refresh();
+    render();
+  } catch (err) {
+    fail(err.message || String(err));
+  }
+}
+
+async function deleteNote() {
+  const draft = state.noteEdit;
+  if (!draft || !draft.id || !confirm(dict().notes.confirmDelete)) return;
+  try {
+    await api(`/api/items/${draft.id}`, { method: "DELETE" });
+    state.noteEdit = null;
+    renderNoteModal();
+    await refresh();
+    render();
+  } catch (err) {
+    const el = document.getElementById("noteError");
+    if (el) el.textContent = err.message || String(err);
+  }
+}
+
+// --- Web Push -------------------------------------------------------------
+
+function urlB64ToBytes(value) {
+  const pad = "=".repeat((4 - (value.length % 4)) % 4);
+  const raw = atob((value + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return Promise.resolve(null);
+  return navigator.serviceWorker.register("/sw.js").catch((err) => { console.error(err); return null; });
+}
+
+async function enablePush() {
+  const n = dict().notes;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    return ios && !standalone ? n.pushIos : n.pushNone;
+  }
+  let permission = Notification.permission;
+  if (permission === "default") permission = await Notification.requestPermission();
+  if (permission === "denied") return n.pushDenied;
+  if (permission !== "granted") return n.pushAsk;
+  try {
+    await registerServiceWorker();
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await api("/api/push/key");
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(key) });
+    }
+    await api("/api/push/subscribe", { method: "POST", body: JSON.stringify(sub.toJSON()) });
+    return n.pushOn;
+  } catch (err) {
+    console.error(err);
+    return `${n.pushNone} (${err.message || err})`;
+  }
+}
+
 function render() {
   const inboxMode = state.view === "inbox";
   document.getElementById("searchWrap").hidden = !inboxMode;
@@ -2386,6 +2883,9 @@ function render() {
   const linksMode = state.folder === LINKS;
   document.getElementById("linkForm").hidden = !linksMode;
   document.getElementById("btnUpload").hidden = linksMode;
+  const newNote = document.getElementById("btnNewNote");
+  newNote.hidden = !isNoteFolder(state.folder);
+  if (!newNote.hidden) newNote.textContent = dict().notes.add[state.folder];
   const title = document.getElementById("pageTitle");
   title.hidden = inboxMode;
   title.textContent = ["finance", "goals", "reports", "accounting"].includes(state.view)
@@ -2558,6 +3058,8 @@ async function boot() {
   const fileInput = document.getElementById("fileInput");
   document.getElementById("btnUpload").onclick = () => fileInput.click();
   document.getElementById("linkForm").addEventListener("submit", saveLink);
+  document.getElementById("btnNewNote").onclick = () => openNote(null, state.folder);
+  registerServiceWorker();
   fileInput.addEventListener("change", async (ev) => {
     await uploadFiles(ev.target.files);
     ev.target.value = "";
@@ -2581,14 +3083,26 @@ async function boot() {
     document.body.classList.toggle("menu-open");
   };
   document.getElementById("menuScrim").onclick = () => setMenu(false);
+  const params = new URLSearchParams(location.search);
+  const deepFolder = params.get("folder");
+  if (deepFolder) {
+    state.view = "inbox";
+    state.folder = deepFolder;
+  }
   await refresh();
   render();
+  const deepItem = params.get("item");
+  if (deepItem) {
+    const item = state.items.find((row) => row.id === deepItem);
+    if (item && usesNoteEditor(item)) openNote(item);
+  }
+  if (deepFolder || deepItem) history.replaceState(null, "", location.pathname);
   // Slow poll, only while the tab is visible, so Cloud Run can scale to zero.
   setInterval(async () => {
     try {
-      if (document.hidden || isFinanceFormBusy() || isAccountingBusy() || isGoalsBusy()) return;
+      if (document.hidden || isFinanceFormBusy() || isAccountingBusy() || isGoalsBusy() || isNoteBusy()) return;
       await refresh();
-      if (isFinanceFormBusy() || isAccountingBusy() || isGoalsBusy()) return;
+      if (isFinanceFormBusy() || isAccountingBusy() || isGoalsBusy() || isNoteBusy()) return;
       render();
     } catch (err) {
       console.error(err);

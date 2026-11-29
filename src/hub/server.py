@@ -33,7 +33,9 @@ from hub.config import (
 )
 from hub.finance import _TZ as FINANCE_TZ, add_months, finance_report, list_payables, month_summary, reports_snapshot
 from hub.media import delete_path, save_bytes
-from hub.schema import FINANCE_CATEGORIES, FinancialFact, InboxItem
+from hub.schema import FINANCE_CATEGORIES, CheckItem, FinancialFact, InboxItem
+from hub.reminders import add_subscription, clean_when, drop_reminder, run_due, send_push, sync_reminder
+from hub.reminders import public_key as push_public_key
 from hub.store import store
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -52,6 +54,27 @@ class ItemPatch(BaseModel):
     body: str | None = None
     tags: list[str] | None = None
     kind: str | None = None
+
+
+class NoteCheck(BaseModel):
+    id: str | None = None
+    text: str = ""
+    checked: bool = False
+
+
+class NoteBody(BaseModel):
+    folder: str
+    title: str = ""
+    body: str = ""
+    subfolder: str = ""
+    stage: str = ""
+    remind_at: str | None = None
+    checklist: list[NoteCheck] = []
+
+
+class PushSubscription(BaseModel):
+    endpoint: str
+    keys: dict[str, str] = {}
 
 
 class CheckPatch(BaseModel):
@@ -409,6 +432,8 @@ async def api_delete_item(item_id: str) -> dict:
     for path in item.media_paths:
         delete_path(path)
     store.delete(item_id)
+    if item.remind_at:
+        drop_reminder(item_id)
     return {"ok": True, "id": item_id}
 
 
@@ -807,6 +832,132 @@ async def api_accounting_delete_expense(month: str | None = None, expense_id: st
         return store.delete_accounting_expense(month, expense_id)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+# --- Ideas / Agenda / Shopping notes ---------------------------------------
+
+NOTE_FOLDERS = {
+    "Ideias": {"kind": "note", "stages": ("rascunho", "em_andamento", "parado", "concluido")},
+    "Agenda": {"kind": "task", "stages": ("rascunho", "programado", "concluido", "cancelado")},
+    "Compras": {"kind": "shopping", "stages": ("aberta", "em_andamento", "concluida")},
+}
+_CLOSED_STAGES = {"concluido", "concluida", "cancelado"}
+
+
+def _apply_note(item: InboxItem, body: NoteBody) -> InboxItem:
+    spec = NOTE_FOLDERS.get(body.folder)
+    if spec is None:
+        raise HTTPException(400, "folder does not take notes")
+    title = " ".join((body.title or "").split()).strip()[:120]
+    if not title:
+        raise HTTPException(400, "title required")
+    stage = (body.stage or spec["stages"][0]).strip().lower()
+    if stage not in spec["stages"]:
+        raise HTTPException(400, "invalid stage")
+    try:
+        when = clean_when(body.remind_at) if body.folder == "Agenda" else None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if when != item.remind_at:
+        item.reminder_sent_at = None
+    item.folder = body.folder
+    item.kind = spec["kind"]
+    item.title = title
+    item.body = (body.body or "").strip()[:5000]
+    item.subfolder = (body.subfolder or "").strip()[:60]
+    item.stage = stage
+    item.remind_at = when
+    item.status = "done" if stage in _CLOSED_STAGES else "active"
+    if body.folder == "Compras":
+        old = {check.id: check for check in item.checklist}
+        checks = []
+        for row in body.checklist:
+            text = " ".join((row.text or "").split()).strip()[:120]
+            if not text:
+                continue
+            check = old.get(row.id) if row.id else None
+            if check is None:
+                check = CheckItem(text=text)
+            check.text = text
+            check.checked = bool(row.checked)
+            checks.append(check)
+        item.checklist = checks[:200]
+    return item
+
+
+@app.post("/api/notes")
+async def api_note_create(body: NoteBody) -> dict:
+    item = InboxItem(user_id=HUB_OWNER_EMAIL or "owner", source="web", media_type="text")
+    _apply_note(item, body)
+    store.upsert(item)
+    sync_reminder(item)
+    return item.model_dump()
+
+
+@app.put("/api/notes/{item_id}")
+async def api_note_update(item_id: str, body: NoteBody) -> dict:
+    item = store.get(item_id)
+    if item is None:
+        raise HTTPException(404, "not found")
+    _apply_note(item, body)
+    store.upsert(item)
+    sync_reminder(item)
+    return item.model_dump()
+
+
+# --- Web Push ---------------------------------------------------------------
+
+
+@app.get("/api/push/key")
+async def api_push_key() -> dict:
+    return {"key": await asyncio.to_thread(push_public_key)}
+
+
+@app.post("/api/push/subscribe")
+async def api_push_subscribe(sub: PushSubscription, request: Request) -> dict:
+    # The push service only needs a way to reach the sender: the app's own URL.
+    contact = f"https://{request.url.hostname}" if request.url.hostname not in {"localhost", "127.0.0.1"} else ""
+    try:
+        devices = await asyncio.to_thread(add_subscription, sub.model_dump(), contact)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True, "devices": devices}
+
+
+@app.post("/api/push/test")
+async def api_push_test() -> dict:
+    return await asyncio.to_thread(send_push, "Hub", "As notificações estão funcionando.", "/")
+
+
+@app.post("/internal/reminders/tick")
+async def reminders_tick(request: Request) -> dict:
+    """Called every minute by Cloud Scheduler with a Google-signed OIDC token."""
+    cron_sa = os.getenv("HUB_CRON_SA", "").strip()
+    if cron_sa:
+        header = request.headers.get("authorization", "")
+        token = header[7:] if header.lower().startswith("bearer ") else ""
+        try:
+            from google.auth.transport import requests as google_requests
+            from google.oauth2 import id_token
+
+            claims = id_token.verify_oauth2_token(token, google_requests.Request())
+        except Exception as exc:
+            raise HTTPException(403, "forbidden") from exc
+        if claims.get("email") != cron_sa or not str(claims.get("aud", "")).endswith("/internal/reminders/tick"):
+            raise HTTPException(403, "forbidden")
+    elif auth_enabled():
+        raise HTTPException(403, "forbidden")
+    return await asyncio.to_thread(run_due)
+
+
+@app.get("/sw.js")
+async def service_worker() -> FileResponse:
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+async def manifest() -> FileResponse:
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
 
 
 @app.get("/api/goals")

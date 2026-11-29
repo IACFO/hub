@@ -181,6 +181,11 @@ class InboxItem(BaseModel):
     telegram_message_id: int | None = None
     agent_reply: str = ""
     trace: list[AgentTraceStep] = Field(default_factory=list)
+    # Per-folder workflow status (e.g. rascunho / programado / concluido).
+    stage: str = ""
+    # Local time "YYYY-MM-DDTHH:MM" (America/Sao_Paulo) for a push reminder.
+    remind_at: str | None = None
+    reminder_sent_at: str | None = None
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)
 

@@ -98,6 +98,29 @@ class Store:
         with self._fs_lock:
             self._meta[name] = (time.monotonic(), payload)
 
+    def meta_get(self, name: str, fresh: bool = False) -> dict[str, Any]:
+        """Small JSON document: Firestore hub_meta/<name>, or data/<name>.json locally."""
+        if self._fs is not None:
+            if fresh:
+                doc = self._fs.collection("hub_meta").document(name).get()
+                return (doc.to_dict() or {}) if doc.exists else {}
+            return self._fs_meta(name)
+        ensure_dirs()
+        path = DATA_DIR / f"{name}.json"
+        if not path.exists():
+            return {}
+        try:
+            return json.loads(path.read_text(encoding="utf-8") or "{}")
+        except json.JSONDecodeError:
+            return {}
+
+    def meta_put(self, name: str, payload: dict[str, Any]) -> None:
+        if self._fs is not None:
+            self._fs_set_meta(name, payload)
+            return
+        ensure_dirs()
+        (DATA_DIR / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
     def upsert(self, item: InboxItem) -> InboxItem:
         item.updated_at = now_iso()
         payload = item.model_dump()
