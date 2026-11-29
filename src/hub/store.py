@@ -21,6 +21,7 @@ from hub.schema import FINANCE_CATEGORIES, FINANCE_TYPES, FOLDERS, SUBFOLDER_SEE
 _TAXONOMY = DATA_DIR / "taxonomy.json"
 _ACCOUNTING = DATA_DIR / "accounting.json"
 _GOALS = DATA_DIR / "goals.json"
+_FORECASTS = DATA_DIR / "forecasts.json"
 _GOAL_STATUSES = ("desejo", "previsto", "comprado")
 _RESERVED_FOLDERS = {"", "tudo", "all", "todas"}
 _PROTECTED_FOLDERS = {"inbox"}
@@ -930,6 +931,51 @@ class Store:
                 raise ValueError("goal not found")
             self._save_goals(kept)
         return self.goals_view()
+
+
+    def list_forecasts(self) -> dict[str, float]:
+        """Revenue forecast per month ("YYYY-MM" -> amount)."""
+        raw: dict[str, Any] = {}
+        if self._fs is not None:
+            raw = self._fs_meta("forecasts")
+        else:
+            ensure_dirs()
+            if _FORECASTS.exists():
+                try:
+                    raw = json.loads(_FORECASTS.read_text(encoding="utf-8") or "{}")
+                except json.JSONDecodeError:
+                    raw = {}
+        out: dict[str, float] = {}
+        for key, value in (raw.get("months") or {}).items():
+            month = _clean_goal_month(key)
+            try:
+                amount = parse_money(value or 0, allow_blank=True)
+            except ValueError:
+                continue
+            if month and amount:
+                out[month] = amount
+        return out
+
+    def set_forecast(self, month: str, amount) -> dict[str, float]:
+        key = _clean_goal_month(month)
+        if not key:
+            raise ValueError("invalid month")
+        parsed = parse_money(amount, allow_blank=True)
+        if parsed < 0:
+            raise ValueError("invalid amount")
+        with _lock:
+            months = self.list_forecasts()
+            if parsed:
+                months[key] = parsed
+            else:
+                months.pop(key, None)
+            payload = {"months": months}
+            if self._fs is not None:
+                self._fs_set_meta("forecasts", payload)
+            else:
+                ensure_dirs()
+                _FORECASTS.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return months
 
 
 def _clean_goal_month(value) -> str:

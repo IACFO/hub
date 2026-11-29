@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import os
 from pathlib import Path
 from urllib.parse import urlparse
@@ -30,7 +31,7 @@ from hub.config import (
     TELEGRAM_BOT_TOKEN,
     ensure_gemini_env,
 )
-from hub.finance import add_months, finance_report, list_payables, month_summary, reports_snapshot
+from hub.finance import _TZ as FINANCE_TZ, add_months, finance_report, list_payables, month_summary, reports_snapshot
 from hub.media import delete_path, save_bytes
 from hub.schema import FINANCE_CATEGORIES, FinancialFact, InboxItem
 from hub.store import store
@@ -522,7 +523,52 @@ def _finance_snapshot(month: str | None = None) -> dict:
     data["types"] = store.list_finance_types()
     data["payables"] = list_payables(items)
     data["report"] = finance_report(items, data["month"], sides)
+    _add_forecasts(data["report"])
     return data
+
+
+def _add_forecasts(report: dict) -> None:
+    """Add revenue forecast and projected balance to current and future months.
+
+    Projected = expected income (the forecast, or what already came in if that
+    is more) minus what was already spent minus the bills still open.
+    Closed months keep only the real figures.
+    """
+    forecasts = store.list_forecasts()
+    current = datetime.now(FINANCE_TZ).strftime("%Y-%m")
+    rows = report.get("by_month") or []
+    known = {row["month"] for row in rows}
+    # Always offer every month from now through December of next year, so a
+    # forecast can be typed for months that have no entries yet.
+    span = (12 - int(current[5:7])) + 13
+    window = [add_months(f"{current}-01", step)[:7] for step in range(span)]
+    for month in [*window, *forecasts]:
+        if month >= current and month not in known:
+            known.add(month)
+            rows.append({"month": month, "income": 0.0, "expense": 0.0, "balance": 0.0, "payable": 0.0})
+    upcoming = sorted((row for row in rows if row["month"] >= current), key=lambda row: row["month"])
+    past = sorted((row for row in rows if row["month"] < current), key=lambda row: row["month"], reverse=True)
+    for row in upcoming:
+        forecast = forecasts.get(row["month"], 0.0)
+        row["future"] = True
+        row["forecast"] = forecast
+        row["projected"] = round(max(forecast, row["income"]) - row["expense"] - row["payable"], 2)
+    for row in past:
+        row["future"] = False
+    report["by_month"] = [*upcoming, *past]
+
+
+class ForecastBody(BaseModel):
+    amount: float | str = 0
+
+
+@app.put("/api/finance/forecasts/{month}")
+async def api_finance_forecast(month: str, body: ForecastBody) -> dict:
+    try:
+        months = store.set_forecast(month, body.amount)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"forecasts": months}
 
 
 @app.post("/api/finance/categories")

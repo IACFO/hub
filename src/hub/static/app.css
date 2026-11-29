@@ -695,3 +695,11 @@ audio.preview {
   font-size: 12px;
   cursor: pointer;
 }
+
+/* Revenue forecast cells in the monthly report */
+.forecast-cell { padding-top: 4px; padding-bottom: 4px; }
+.forecast-input { width: 110px; padding: 5px 8px; font: inherit; text-align: right; background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); border-radius: 8px; }
+.forecast-input:focus { outline: none; border-color: var(--accent); }
+.forecast-input.invalid { outline: 2px solid #c0392b; }
+td.muted { opacity: .45; }
+.page tfoot .totals-row td { font-weight: 600; border-top: 2px solid var(--line); white-space: nowrap; }

@@ -20,6 +20,7 @@ const state = {
   financeDraft: null,
   financeTab: "ledger",
   ledgerFilter: { date: "", kind: "", cat: "", desc: "", amount: "" },
+  reportFilter: { month: "", income: "", expense: "", balance: "", payable: "", forecast: "", projected: "" },
   goals: null,
   goalEdit: null,
   financeMonth: "",
@@ -111,6 +112,14 @@ const I18N = {
     payments: "Bills paid",
     byCategory: "By category",
     byMonth: "By month",
+    forecast: "Income forecast",
+    total: "Total",
+    allMonths: "All months",
+    futureMonths: "Current and future",
+    closedMonths: "Closed months",
+    monthsShown: (n, total) => `${n} of ${total} months`,
+    projected: "Projected balance",
+    forecastHint: "Forecast and projected balance apply to the current and future months: projected = forecast (or income already received, if higher) − spent − open bills.",
     overdue: "Overdue",
     payablesTotal: "Bills due",
     noReport: "Nothing in this month.",
@@ -306,6 +315,14 @@ const I18N = {
     payments: "Contas pagas",
     byCategory: "Por categoria",
     byMonth: "Por mês",
+    forecast: "Provisão de receita",
+    total: "Total",
+    allMonths: "Todos os meses",
+    futureMonths: "Atual e futuros",
+    closedMonths: "Meses fechados",
+    monthsShown: (n, total) => `${n} de ${total} meses`,
+    projected: "Saldo projetado",
+    forecastHint: "Provisão e saldo projetado valem para o mês atual e os futuros: projetado = provisão (ou a receita já recebida, se for maior) − gastos − contas a pagar em aberto.",
     overdue: "Em atraso",
     payablesTotal: "Contas a pagar",
     noReport: "Nada neste mês.",
@@ -1107,12 +1124,20 @@ function renderFinanceReport(data) {
       <td class="expense">${escapeHtml(brl(row.amount))}</td>
     </tr>`).join("");
   const months = (report.by_month || []).map((row) => `
-    <tr data-report-month="${escapeHtml(row.month)}" class="${row.month === data.month ? "active" : ""}">
+    <tr data-report-month="${escapeHtml(row.month)}" class="${row.month === data.month ? "active" : ""}"
+      data-future="${row.future ? "1" : ""}" data-income="${row.income}" data-expense="${row.expense}"
+      data-balance="${row.balance}" data-payable="${row.payable}" data-forecast-v="${row.forecast || 0}" data-projected="${row.projected || 0}">
       <td>${escapeHtml(row.month)}</td>
       <td class="income">${escapeHtml(brl(row.income))}</td>
       <td class="expense">${escapeHtml(brl(row.expense))}</td>
       <td>${escapeHtml(brl(row.balance))}</td>
       <td>${escapeHtml(brl(row.payable))}</td>
+      ${row.future ? `
+      <td class="forecast-cell">${state.readOnly
+        ? escapeHtml(brl(row.forecast))
+        : `<input class="forecast-input" data-forecast="${escapeHtml(row.month)}" type="number" step="0.01" min="0" value="${row.forecast || ""}" placeholder="0"/>`}</td>
+      <td class="${row.projected < 0 ? "expense" : "income"}">${escapeHtml(brl(row.projected))}</td>`
+      : `<td class="muted">—</td><td class="muted">—</td>`}
     </tr>`).join("");
   panel.innerHTML = `
     <div class="stats">
@@ -1146,13 +1171,138 @@ function renderFinanceReport(data) {
     <h2>${escapeHtml(d.byMonth)}</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>${d.month}</th><th>${incomeName}</th><th>${d.debits}</th><th>${d.balance}</th><th>${d.payablesTotal}</th></tr></thead>
-        <tbody>${months || `<tr><td colspan="5">${escapeHtml(d.noReport)}</td></tr>`}</tbody>
+        <thead><tr><th>${d.month}</th><th>${incomeName}</th><th>${d.debits}</th><th>${d.balance}</th><th>${d.payablesTotal}</th><th>${d.forecast}</th><th>${d.projected}</th></tr>
+        ${reportFilterRow(report.by_month || [])}</thead>
+        <tbody>${months || `<tr><td colspan="7">${escapeHtml(d.noReport)}</td></tr>`}</tbody>
+        <tfoot id="reportTotals"></tfoot>
       </table>
-    </div>`;
+    </div>
+    <div class="ledger-filter-summary" id="reportFilterSummary" hidden></div>
+    <p class="hint">${escapeHtml(d.forecastHint)}</p>`;
   panel.querySelectorAll("[data-report-month]").forEach((row) => {
-    row.onclick = () => changeFinanceMonth(row.dataset.reportMonth);
+    row.onclick = (event) => {
+      if (event.target.closest(".forecast-cell")) return;
+      changeFinanceMonth(row.dataset.reportMonth);
+    };
   });
+  panel.querySelectorAll("[data-forecast]").forEach((input) => {
+    const save = async () => {
+      const month = input.dataset.forecast;
+      const raw = input.value.trim();
+      const initial = input.defaultValue.trim();
+      if (raw === initial) return;
+      input.disabled = true;
+      try {
+        await api(`/api/finance/forecasts/${encodeURIComponent(month)}`, {
+          method: "PUT",
+          body: JSON.stringify({ amount: raw || "0" }),
+        });
+        const current = state.financeMonth;
+        state.finance = await api(current ? `/api/finance?month=${encodeURIComponent(current)}` : "/api/finance");
+        render();
+      } catch (err) {
+        console.error(err);
+        input.disabled = false;
+        input.classList.add("invalid");
+        input.focus();
+      }
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); input.blur(); }
+      if (event.key === "Escape") { input.value = input.defaultValue; input.blur(); }
+    });
+    input.addEventListener("input", () => input.classList.remove("invalid"));
+    input.addEventListener("blur", save);
+  });
+  bindReportFilter();
+}
+
+function reportFilterRow(rows) {
+  const d = dict();
+  const opt = (value, label) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+  const years = [...new Set(rows.map((row) => row.month.slice(0, 4)))].sort();
+  const monthOpts = [opt("", d.allMonths), opt("@future", d.futureMonths), opt("@closed", d.closedMonths),
+    ...years.map((year) => opt(year, year))].join("");
+  const num = (key) => `<th><input type="search" data-rfilter="${key}" inputmode="decimal" placeholder="${escapeHtml(d.filterAmount)}" autocomplete="off"/></th>`;
+  return `
+    <tr class="filter-row" id="reportFilters">
+      <th><select data-rfilter="month">${monthOpts}</select></th>
+      ${["income", "expense", "balance", "payable", "forecast", "projected"].map(num).join("")}
+    </tr>`;
+}
+
+function bindReportFilter() {
+  const bar = document.getElementById("reportFilters");
+  if (!bar) return;
+  bar.querySelectorAll("[data-rfilter]").forEach((el) => {
+    el.value = state.reportFilter[el.dataset.rfilter] || "";
+    if (el.tagName === "SELECT" && el.value !== state.reportFilter.month) {
+      state.reportFilter.month = el.value;
+    }
+    el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+      state.reportFilter[el.dataset.rfilter] = el.value;
+      applyReportFilter();
+    });
+  });
+  applyReportFilter();
+}
+
+function applyReportFilter() {
+  const f = state.reportFilter;
+  const rows = [...document.querySelectorAll("#financePanel tr[data-report-month]")];
+  const keys = ["income", "expense", "balance", "payable", "forecast", "projected"];
+  const attr = { forecast: "forecastV" };
+  const sums = Object.fromEntries(keys.map((key) => [key, 0]));
+  let shown = 0;
+  let futureShown = 0;
+  for (const row of rows) {
+    const ds = row.dataset;
+    const month = ds.reportMonth;
+    const future = ds.future === "1";
+    let ok = !f.month
+      || (f.month === "@future" ? future : f.month === "@closed" ? !future : month.startsWith(f.month));
+    for (const key of keys) {
+      if (!ok) break;
+      const digits = (f[key] || "").replace(/\D/g, "");
+      if (!digits) continue;
+      if ((key === "forecast" || key === "projected") && !future) { ok = false; break; }
+      // Matches on digits, so "1200", "1.200" and "1.200,00" all work.
+      const value = Number(ds[attr[key] || key]).toFixed(2).replace(/\D/g, "");
+      if (!value.includes(digits)) ok = false;
+    }
+    row.hidden = !ok;
+    if (!ok) continue;
+    shown += 1;
+    if (future) futureShown += 1;
+    for (const key of keys) {
+      if ((key === "forecast" || key === "projected") && !future) continue;
+      sums[key] += Number(ds[attr[key] || key]) || 0;
+    }
+  }
+  const d = dict();
+  const foot = document.getElementById("reportTotals");
+  if (foot) {
+    const cls = { income: "income", expense: "expense", projected: sums.projected < 0 ? "expense" : "income" };
+    foot.innerHTML = rows.length ? `
+      <tr class="totals-row">
+        <td>${escapeHtml(d.total)}</td>
+        ${keys.map((key) => `<td class="${cls[key] || ""}">${(key === "forecast" || key === "projected") && !futureShown
+          ? "—" : escapeHtml(brl(sums[key]))}</td>`).join("")}
+      </tr>` : "";
+  }
+  const summary = document.getElementById("reportFilterSummary");
+  if (!summary) return;
+  const active = Object.values(f).some((value) => value);
+  summary.hidden = !active;
+  if (!active) return;
+  summary.innerHTML = `
+    <span>${escapeHtml(d.monthsShown(shown, rows.length))}</span>
+    <button type="button" id="reportClearFilters">${escapeHtml(d.clearFilters)}</button>`;
+  document.getElementById("reportClearFilters").onclick = () => {
+    Object.keys(state.reportFilter).forEach((key) => { state.reportFilter[key] = ""; });
+    document.querySelectorAll("#reportFilters [data-rfilter]").forEach((el) => { el.value = ""; });
+    applyReportFilter();
+  };
 }
 
 function financeDraftFromForm() {
@@ -1187,6 +1337,7 @@ function isFinanceFormBusy() {
   const active = document.activeElement;
   if (ledger && ledger.contains(active)) return true;
   if (filters && filters.contains(active)) return true;
+  if (active && active.matches && active.matches("[data-forecast], [data-rfilter]")) return true;
   if (payable && payable.contains(active)) return true;
   return Boolean(state.financeDraft || state.payableDraft);
 }
