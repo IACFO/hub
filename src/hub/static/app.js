@@ -20,6 +20,8 @@ const state = {
   financeDraft: null,
   financeTab: "ledger",
   ledgerFilter: { date: "", kind: "", cat: "", desc: "", amount: "" },
+  goals: null,
+  goalEdit: null,
   financeMonth: "",
   payableEdit: null,
   payableDraft: null,
@@ -163,7 +165,19 @@ const I18N = {
     all: "All",
     allSub: "All",
     // No "inbox" entry: the "All" folder already opens the archive.
-    views: { finance: "Finance", accounting: "Accounting", reports: "Reports" },
+    views: { finance: "Finance", goals: "Goals", accounting: "Accounting", reports: "Reports" },
+    goalsTotal: "List total",
+    goalsOpen: "Still to buy",
+    goalStatuses: { desejo: "Wish", previsto: "Planned", comprado: "Bought" },
+    goalName: "Item",
+    goalPlanned: "Planned for",
+    goalNotes: "Notes",
+    goalNotesHint: "Features, links…",
+    addGoal: "Add goal",
+    saveGoal: "Save goal",
+    deleteGoalConfirm: "Delete this goal?",
+    noGoals: "No goals yet. Add your first wish above.",
+    loadingGoals: "Loading goals…",
     status: { open: "Open", done: "Done", all: "All" },
     kinds: {
       note: "Note",
@@ -345,7 +359,19 @@ const I18N = {
     noAgenda: "Nada na Agenda desta semana.",
     all: "Tudo",
     allSub: "Todas",
-    views: { finance: "Finanças", accounting: "Contabilidade", reports: "Relatórios" },
+    views: { finance: "Finanças", goals: "Objetivos", accounting: "Contabilidade", reports: "Relatórios" },
+    goalsTotal: "Total da lista",
+    goalsOpen: "Em aberto",
+    goalStatuses: { desejo: "Desejo", previsto: "Previsto", comprado: "Comprado" },
+    goalName: "Item",
+    goalPlanned: "Previsto para",
+    goalNotes: "Observação",
+    goalNotesHint: "Características, links…",
+    addGoal: "Adicionar objetivo",
+    saveGoal: "Salvar objetivo",
+    deleteGoalConfirm: "Excluir este objetivo?",
+    noGoals: "Nenhum objetivo ainda. Adicione o primeiro desejo acima.",
+    loadingGoals: "Carregando objetivos…",
     status: { open: "Abertos", done: "Concluídos", all: "Todos" },
     kinds: {
       note: "Nota",
@@ -2048,6 +2074,157 @@ function isAccountingBusy() {
   return Boolean(state.accountingDraft || state.accountingExpenseEdit);
 }
 
+function goalMonthLabel(ym) {
+  if (!ym) return "";
+  const locale = state.lang === "pt" ? "pt-BR" : "en-US";
+  return new Date(`${ym}-01T12:00:00`).toLocaleDateString(locale, { month: "short", year: "numeric" });
+}
+
+function linkify(text) {
+  return escapeHtml(text || "").replace(
+    /https?:\/\/[^\s<]+/g,
+    (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`,
+  );
+}
+
+function isGoalsBusy() {
+  const form = document.getElementById("goalForm");
+  return Boolean(state.goalEdit) || Boolean(form && form.contains(document.activeElement));
+}
+
+async function renderGoals() {
+  const page = workspace();
+  page.className = "page";
+  const d = dict();
+  if (!state.goals) {
+    page.innerHTML = `<p class="empty">${escapeHtml(d.loadingGoals)}</p>`;
+    try {
+      state.goals = await api("/api/goals");
+    } catch (err) {
+      page.innerHTML = `<p class="empty">${escapeHtml(err.message)}</p>`;
+      return;
+    }
+    if (state.view !== "goals") return;
+  }
+  const ro = state.readOnly;
+  const { items = [], totals = {} } = state.goals;
+  const editing = state.goalEdit && items.find((goal) => goal.id === state.goalEdit.id);
+  const draft = state.goalEdit || {};
+  const statusOpts = (selected) => Object.entries(d.goalStatuses).map(([id, label]) =>
+    `<option value="${id}" ${id === selected ? "selected" : ""}>${escapeHtml(label)}</option>`
+  ).join("");
+  const rows = items.map((goal) => `
+    <tr class="goal-${goal.status}">
+      <td>${escapeHtml(goal.name)}</td>
+      <td>${escapeHtml(brl(goal.amount))}</td>
+      <td>${ro ? escapeHtml(d.goalStatuses[goal.status] || goal.status)
+        : `<select class="goal-status" data-goal-status="${goal.id}">${statusOpts(goal.status)}</select>`}</td>
+      <td>${escapeHtml(goalMonthLabel(goal.planned_for))}</td>
+      <td class="goal-notes">${linkify(goal.notes)}</td>
+      ${ro ? "" : `<td class="ops">
+        <button type="button" class="icon-btn" data-edit-goal="${goal.id}" title="${escapeHtml(d.rename)}">✎</button>
+        <button type="button" class="icon-btn danger" data-del-goal="${goal.id}" title="${escapeHtml(d.delete)}">×</button>
+      </td>`}
+    </tr>`).join("");
+  const form = ro ? "" : `
+    <form class="ledger-form" id="goalForm">
+      <label>${escapeHtml(d.goalName)}<input type="text" id="goalName" maxlength="80" required/></label>
+      <label>${escapeHtml(d.amount)}<input type="number" id="goalAmount" step="0.01" min="0"/></label>
+      <label>${escapeHtml(d.billStatus)}<select id="goalStatus">${statusOpts(draft.status || "desejo")}</select></label>
+      <label id="goalPlannedWrap">${escapeHtml(d.goalPlanned)}<input type="month" id="goalPlanned"/></label>
+      <label class="goal-notes-field">${escapeHtml(d.goalNotes)}<textarea id="goalNotes" rows="2" maxlength="1000" placeholder="${escapeHtml(d.goalNotesHint)}"></textarea></label>
+      <button type="submit" class="primary">${escapeHtml(editing ? d.saveGoal : d.addGoal)}</button>
+      ${editing ? `<button type="button" id="goalCancel">${escapeHtml(d.cancel)}</button>` : ""}
+    </form>`;
+  page.innerHTML = `
+    <div class="stats">
+      <div class="stat"><span>${escapeHtml(d.goalsTotal)}</span><strong>${escapeHtml(brl(totals.total))}</strong></div>
+      <div class="stat"><span>${escapeHtml(d.goalsOpen)}</span><strong class="expense">${escapeHtml(brl(totals.open))}</strong></div>
+      <div class="stat"><span>${escapeHtml(d.goalStatuses.previsto)}</span><strong>${escapeHtml(brl(totals.previsto))}</strong></div>
+      <div class="stat"><span>${escapeHtml(d.goalStatuses.comprado)}</span><strong class="income">${escapeHtml(brl(totals.comprado))}</strong></div>
+    </div>
+    ${form}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>${d.goalName}</th><th>${d.amount}</th><th>${d.billStatus}</th><th>${d.goalPlanned}</th><th>${d.goalNotes}</th>${ro ? "" : `<th class="ops"></th>`}</tr></thead>
+        <tbody>${rows || `<tr><td colspan="${ro ? 5 : 6}">${escapeHtml(d.noGoals)}</td></tr>`}</tbody>
+      </table>
+    </div>`;
+  if (!ro) bindGoals(items, editing, draft);
+}
+
+function bindGoals(items, editing, draft) {
+  const form = document.getElementById("goalForm");
+  const statusEl = document.getElementById("goalStatus");
+  const plannedEl = document.getElementById("goalPlanned");
+  const plannedWrap = document.getElementById("goalPlannedWrap");
+  const syncPlanned = () => { plannedWrap.hidden = statusEl.value !== "previsto"; };
+  if (editing) {
+    document.getElementById("goalName").value = editing.name;
+    document.getElementById("goalAmount").value = editing.amount || "";
+    plannedEl.value = editing.planned_for || "";
+    document.getElementById("goalNotes").value = editing.notes || "";
+    statusEl.value = draft.status || editing.status;
+  }
+  syncPlanned();
+  statusEl.addEventListener("change", syncPlanned);
+  const save = async (id, body) => {
+    try {
+      state.goals = await api(id ? `/api/goals/${id}` : "/api/goals", {
+        method: id ? "PATCH" : "POST",
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      window.alert(err.message || String(err));
+      return;
+    }
+    state.goalEdit = null;
+    renderGoals();
+  };
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const status = statusEl.value;
+    await save(editing && editing.id, {
+      name: document.getElementById("goalName").value,
+      amount: Number(document.getElementById("goalAmount").value || 0),
+      status,
+      planned_for: status === "previsto" ? plannedEl.value : "",
+      notes: document.getElementById("goalNotes").value,
+    });
+  });
+  const cancel = document.getElementById("goalCancel");
+  if (cancel) cancel.onclick = () => { state.goalEdit = null; renderGoals(); };
+  document.querySelectorAll("[data-edit-goal]").forEach((btn) => {
+    btn.onclick = () => {
+      state.goalEdit = { id: btn.dataset.editGoal };
+      renderGoals();
+      document.getElementById("goalName").focus();
+    };
+  });
+  document.querySelectorAll("[data-del-goal]").forEach((btn) => {
+    btn.onclick = async () => {
+      if (!window.confirm(t("deleteGoalConfirm"))) return;
+      state.goals = await api(`/api/goals/${btn.dataset.delGoal}`, { method: "DELETE" });
+      if (state.goalEdit && state.goalEdit.id === btn.dataset.delGoal) state.goalEdit = null;
+      renderGoals();
+    };
+  });
+  document.querySelectorAll("[data-goal-status]").forEach((sel) => {
+    sel.onchange = async () => {
+      const goal = items.find((row) => row.id === sel.dataset.goalStatus);
+      if (!goal) return;
+      // "Planned for" needs a month: open the form instead of saving without one.
+      if (sel.value === "previsto" && !goal.planned_for) {
+        state.goalEdit = { id: goal.id, status: "previsto" };
+        renderGoals();
+        document.getElementById("goalPlanned").focus();
+        return;
+      }
+      await save(goal.id, { ...goal, status: sel.value });
+    };
+  });
+}
+
 function render() {
   const inboxMode = state.view === "inbox";
   document.getElementById("searchWrap").hidden = !inboxMode;
@@ -2060,7 +2237,7 @@ function render() {
   document.getElementById("btnUpload").hidden = linksMode;
   const title = document.getElementById("pageTitle");
   title.hidden = inboxMode;
-  title.textContent = ["finance", "reports", "accounting"].includes(state.view)
+  title.textContent = ["finance", "goals", "reports", "accounting"].includes(state.view)
     ? dict().views[state.view]
     : "";
   applyChrome();
@@ -2069,6 +2246,7 @@ function render() {
   renderFolders(state.folders || []);
   renderSubfolders();
   if (state.view === "finance") renderFinance();
+  else if (state.view === "goals") renderGoals();
   else if (state.view === "accounting") renderAccounting();
   else if (state.view === "reports") renderReports();
   else renderGrid();
@@ -2203,6 +2381,9 @@ async function refresh() {
   if (state.view === "reports" || !state.reports) {
     state.reports = await api("/api/reports");
   }
+  if (state.view === "goals") {
+    state.goals = await api("/api/goals");
+  }
   if (state.view === "accounting") {
     const month = state.accountingMonth;
     state.accounting = await api(month ? `/api/accounting?month=${encodeURIComponent(month)}` : "/api/accounting");
@@ -2212,7 +2393,7 @@ async function refresh() {
 
 async function boot() {
   const view = new URLSearchParams(location.search).get("view");
-  if (["inbox", "finance", "accounting", "reports"].includes(view)) state.view = view;
+  if (["inbox", "finance", "goals", "accounting", "reports"].includes(view)) state.view = view;
   document.documentElement.lang = state.lang === "pt" ? "pt-BR" : "en";
   applyChrome();
   workspace().innerHTML = `<p class="empty">${escapeHtml(t(state.view === "inbox" ? "loadingArchive" : "loadingFinance"))}</p>`;
@@ -2254,9 +2435,9 @@ async function boot() {
   // Slow poll, only while the tab is visible, so Cloud Run can scale to zero.
   setInterval(async () => {
     try {
-      if (document.hidden || isFinanceFormBusy() || isAccountingBusy()) return;
+      if (document.hidden || isFinanceFormBusy() || isAccountingBusy() || isGoalsBusy()) return;
       await refresh();
-      if (isFinanceFormBusy() || isAccountingBusy()) return;
+      if (isFinanceFormBusy() || isAccountingBusy() || isGoalsBusy()) return;
       render();
     } catch (err) {
       console.error(err);

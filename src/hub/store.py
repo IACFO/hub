@@ -11,6 +11,7 @@ from hub.config import DATA_DIR, GOOGLE_CLOUD_PROJECT, HUB_USE_FIRESTORE, ensure
 from hub.accounting import (
     clean_description,
     compute,
+    money,
     normalize_month,
     order_months,
     parse_money,
@@ -19,6 +20,8 @@ from hub.schema import FINANCE_CATEGORIES, FINANCE_TYPES, FOLDERS, SUBFOLDER_SEE
 
 _TAXONOMY = DATA_DIR / "taxonomy.json"
 _ACCOUNTING = DATA_DIR / "accounting.json"
+_GOALS = DATA_DIR / "goals.json"
+_GOAL_STATUSES = ("desejo", "previsto", "comprado")
 _RESERVED_FOLDERS = {"", "tudo", "all", "todas"}
 _PROTECTED_FOLDERS = {"inbox"}
 
@@ -830,6 +833,110 @@ class Store:
             data["months"][key] = row
             self._save_accounting(data)
         return self.accounting_view(key)
+
+    def _load_goals(self) -> list[dict[str, Any]]:
+        raw: dict[str, Any] = {}
+        if self._fs is not None:
+            raw = self._fs_meta("goals")
+        else:
+            ensure_dirs()
+            if _GOALS.exists():
+                try:
+                    raw = json.loads(_GOALS.read_text(encoding="utf-8") or "{}")
+                except json.JSONDecodeError:
+                    raw = {}
+        goals = []
+        for row in raw.get("items") or []:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            try:
+                amount = parse_money(row.get("amount") or 0, allow_blank=True)
+            except ValueError:
+                amount = 0.0
+            status = str(row.get("status") or "desejo")
+            goals.append(
+                {
+                    "id": str(row["id"]),
+                    "name": str(row.get("name") or "").strip()[:80],
+                    "amount": amount,
+                    "status": status if status in _GOAL_STATUSES else "desejo",
+                    "planned_for": _clean_goal_month(row.get("planned_for")),
+                    "notes": str(row.get("notes") or "")[:1000],
+                    "created_at": str(row.get("created_at") or ""),
+                }
+            )
+        return goals
+
+    def _save_goals(self, goals: list[dict[str, Any]]) -> None:
+        payload = {"items": goals}
+        if self._fs is not None:
+            self._fs_set_meta("goals", payload)
+            return
+        ensure_dirs()
+        _GOALS.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def goals_view(self) -> dict[str, Any]:
+        goals = self._load_goals()
+        # Open goals first (earliest planned month first), bought ones at the bottom.
+        goals.sort(
+            key=lambda g: (
+                g["status"] == "comprado",
+                g["planned_for"] or "9999-99",
+                g["created_at"],
+            )
+        )
+        totals = {status: 0.0 for status in _GOAL_STATUSES}
+        for goal in goals:
+            totals[goal["status"]] += goal["amount"]
+        totals = {key: money(value) for key, value in totals.items()}
+        totals["total"] = money(sum(goal["amount"] for goal in goals))
+        totals["open"] = money(totals["desejo"] + totals["previsto"])
+        return {"items": goals, "totals": totals}
+
+    def save_goal(self, goal_id: str | None, name: str, amount, status: str, planned_for: str, notes: str) -> dict[str, Any]:
+        label = " ".join((name or "").split()).strip()[:80]
+        if not label:
+            raise ValueError("name required")
+        parsed = parse_money(amount, allow_blank=True)
+        status = (status or "desejo").strip().lower()
+        if status not in _GOAL_STATUSES:
+            raise ValueError("invalid status")
+        row = {
+            "name": label,
+            "amount": parsed,
+            "status": status,
+            "planned_for": _clean_goal_month(planned_for),
+            "notes": (notes or "").strip()[:1000],
+        }
+        with _lock:
+            goals = self._load_goals()
+            if goal_id:
+                for goal in goals:
+                    if goal["id"] == goal_id:
+                        goal.update(row)
+                        break
+                else:
+                    raise ValueError("goal not found")
+            else:
+                goals.append({"id": new_id("gol"), "created_at": now_iso(), **row})
+            self._save_goals(goals)
+        return self.goals_view()
+
+    def delete_goal(self, goal_id: str) -> dict[str, Any]:
+        with _lock:
+            goals = self._load_goals()
+            kept = [goal for goal in goals if goal["id"] != goal_id]
+            if len(kept) == len(goals):
+                raise ValueError("goal not found")
+            self._save_goals(kept)
+        return self.goals_view()
+
+
+def _clean_goal_month(value) -> str:
+    raw = str(value or "").strip()[:7]
+    if len(raw) == 7 and raw[4] == "-" and raw[:4].isdigit() and raw[5:7].isdigit() and 1 <= int(raw[5:7]) <= 12:
+        return raw
+    return ""
 
 
 def _clean_folder_name(name: str) -> str:

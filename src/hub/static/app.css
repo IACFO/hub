@@ -245,6 +245,31 @@ body.dropping .capturebar {
   font-size: 12px;
 }
 .filter-row input:focus, .filter-row select:focus { outline: none; border-color: var(--accent); }
+.goal-notes-field { flex: 1 1 260px; }
+.goal-notes-field textarea {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.goal-notes { max-width: 320px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.goal-notes a { color: var(--accent); }
+.page tr.goal-comprado td { color: var(--muted); }
+.page tr.goal-comprado td:first-child { text-decoration: line-through; }
+select.goal-status {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+#goalPlannedWrap[hidden] { display: none; }
 .ledger-filter-summary {
   display: flex;
   flex-wrap: wrap;

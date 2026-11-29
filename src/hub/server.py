@@ -107,6 +107,14 @@ class AccountingMonthBody(BaseModel):
     distribution: float = 0
 
 
+class GoalBody(BaseModel):
+    name: str = ""
+    amount: float = 0
+    status: str = "desejo"
+    planned_for: str = ""
+    notes: str = ""
+
+
 class AccountingExpenseBody(BaseModel):
     month: str | None = None
     id: str | None = None
@@ -751,6 +759,36 @@ async def api_accounting_delete_expense(month: str | None = None, expense_id: st
         raise HTTPException(400, "expense not found")
     try:
         return store.delete_accounting_expense(month, expense_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/goals")
+async def api_goals() -> dict:
+    return store.goals_view()
+
+
+@app.post("/api/goals")
+async def api_goal_create(body: GoalBody) -> dict:
+    try:
+        return store.save_goal(None, body.name, body.amount, body.status, body.planned_for, body.notes)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.patch("/api/goals/{goal_id}")
+async def api_goal_update(goal_id: str, body: GoalBody) -> dict:
+    try:
+        return store.save_goal(goal_id, body.name, body.amount, body.status, body.planned_for, body.notes)
+    except ValueError as exc:
+        status = 404 if "not found" in str(exc) else 400
+        raise HTTPException(status, str(exc)) from exc
+
+
+@app.delete("/api/goals/{goal_id}")
+async def api_goal_delete(goal_id: str) -> dict:
+    try:
+        return store.delete_goal(goal_id)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
 
